@@ -1,303 +1,189 @@
+# Prediksi Hotspot Karhutla Next-Day di Kalimantan dengan GeoMAE
 
-# Spatio-Temporal Fire Activity Prediction in Kalimantan and Sumatera, Indonesia
+Repositori kode skripsi tentang prediksi keberadaan hotspot satelit pada hari berikutnya (*next-day*) di tingkat sel grid. Metode utamanya adalah **GeoMAE-inspired spatiotemporal masked pretraining** dengan **persistence-gated wind fusion (GeoMAE-ST-PGW)**, ditambah identifikasi hotspot yang tidak biasa (*contextual anomaly*) dengan konteks spasial dan angin.
 
-An undergraduate thesis project on predicting next-day fire activity at the spatial grid-cell level in Kalimantan and Sumatera, Indonesia, using historical satellite-based fire observations and meteorological conditions.
+**Penulis:** Audy Natalie Cecilia Rumahorbo, Teknik Komputer, Universitas Indonesia
 
-## Overview
+> Status: riset aktif menjelang seminar proposal. Notebook disimpan beserta outputnya sebagai jejak eksperimen.
 
-Forest and land fires are influenced by temporal patterns of previous fire activity as well as environmental and meteorological conditions.
+## Ringkasan riset
 
-This research develops a machine learning pipeline to predict whether a spatial grid cell will have **observed fire activity on the following day** based on information available from previous days.
+| Aspek | Keterangan |
+| --- | --- |
+| Data hotspot | NASA FIRMS VIIRS, diagregasi per sel grid per hari |
+| Data cuaca | Cuaca per jam (suhu, RH, presipitasi, BLH, VPD, angin) diagregasi harian |
+| Wilayah | Kalimantan, domain regional **T2** dengan grid **0,25°** (133 sel) |
+| Periode | Mei–September 2026 |
+| Target | Ada/tidaknya hotspot terdeteksi satelit di sel pada hari *t+1* |
+| Metrik utama | PR-AUC pada sel **Emerging-3** (sel tanpa hotspot di t, t−1, t−2), juga PR-AUC keseluruhan dan Recall@K |
 
-The current research focuses on:
+Catatan label: sel tanpa deteksi satelit **bukan** bukti tidak ada api. Target adalah *aktivitas hotspot yang teramati satelit*.
 
-- Temporal fire activity patterns
-- Fire Radiative Power (FRP)
-- Meteorological conditions
-- Spatial relationships between neighboring cells
-- Advanced machine learning and deep learning approaches
+### Pembagian waktu
 
-## Research Objective
+| Bagian | Periode | Peran |
+| --- | --- | --- |
+| Train | 8 Mei – 31 Jul 2026 | Pretraining dan pelatihan model |
+| Development | 1 – 31 Agu 2026 | Pemilihan model, ablasi, analisis anomali |
+| Held-out | 1 – 9 Sep 2026 | Sudah pernah dipakai untuk evaluasi, jangan dipakai lagi untuk tuning |
 
-The main objective is to develop and evaluate predictive models for next-day fire activity at the cell-day level.
-
-The prediction task is formulated as a binary classification problem:
-
-- `1` — observed fire activity on the following day
-- `0` — no fire detection observed on the following day
-
-### Important Label Interpretation
-
-Fire activity is derived from satellite observations. Therefore, a cell with no satellite fire detection should **not** be interpreted as proof that no fire occurred.
-
-The target represents **observed satellite fire activity**, rather than absolute ground-truth fire presence or absence.
-
-## Dataset
-
-The research dataset consists of:
-
-### Fire Data
-
-Fire detections are derived from **NASA FIRMS VIIRS** satellite observations.
-
-The fire detections are transformed from point observations into spatial grid cells and aggregated at the daily level.
-
-The resulting fire-related variables include:
-
-- Fire detection count
-- Fire Radiative Power (FRP)
-- Historical lag features
-- Rolling fire activity features
-
-### Meteorological Data
-
-Meteorological variables are obtained from hourly weather data and aggregated into daily cell-level features.
-
-The current weather features include:
-
-- Temperature
-- Relative humidity
-- Precipitation
-- Boundary layer height
-- Vapour pressure deficit
-- Wind speed
-- Wind components
-
-### Study Area
-
-The current modeling experiments focus on **Kalimantan and Sumatera, Indonesia**.
-
-The available observations cover approximately:
-
-**May 2026 – September 2026**
-
-Raw and processed datasets are not included in this repository because of their size.
-
-## Prediction Framework
-
-The prediction pipeline can be summarized as:
+## Metode utama: GeoMAE-ST-PGW
 
 ```text
-Satellite Fire Detections
-          │
-          ▼
-   Spatial Binning
-          │
-          ▼
-     Cell-Day Data
-          │
-          ├───────────────┐
-          │               │
-          ▼               ▼
-   Fire History       Weather Data
-      Features           │
-          │               │
-          └───────┬───────┘
-                  ▼
-         Feature Engineering
-                  │
-                  ▼
-        Temporal Data Splitting
-                  │
-          ┌───────┼────────┐
-          ▼       ▼        ▼
-        Train  Validation  Test
-          │       │        │
-          └───────┼────────┘
-                  ▼
-             Model Training
-                  │
-                  ▼
-            Model Evaluation
-````
+Panel sel-hari (hotspot + cuaca + angin), domain T2 grid 0,25°
+   │
+   ▼
+Masked spatiotemporal pretraining (GeoMAE-inspired)       NB24
+   │
+   ▼
+Fine-tuning next-day t → t+1                               NB30, NB31, NB31B
+   │   + konteks spasial tetangga (ST)
+   │   + angin yang di-gate oleh sumber persisten
+   │     (tetangga aktif ≥ 2 dari 3 hari terakhir)         NB35
+   ▼
+Skor risiko hotspot t+1 per sel
+   │
+   ▼
+Setelah t+1 teramati: kandidat anomali GeoMAE (NB25)
+→ refinement jarak ke sumber persisten ≤ 40 km + angin    NB29D
+```
 
-## Feature Engineering
-
-The main benchmark feature set consists of 20 features.
-
-### Fire History Features
-
-10 fire-history features are used:
-
-* `fire_count_lag1`
-* `fire_count_lag3`
-* `fire_count_lag7`
-* `frp_sum_lag1`
-* `frp_sum_lag3`
-* `frp_sum_lag7`
-* `fire_count_roll3`
-* `fire_count_roll7`
-* `frp_sum_roll3`
-* `frp_sum_roll7`
-
-The lag and rolling features are constructed using previous-day fire observations to avoid using information from the prediction day.
-
-### Weather Features
-
-10 meteorological features are used:
-
-* `temperature_mean`
-* `temperature_max`
-* `relative_humidity_mean`
-* `precipitation_sum`
-* `boundary_layer_height_mean`
-* `vapour_pressure_deficit_mean`
-* `wind_speed_mean`
-* `wind_speed_max`
-* `wind_u_mean`
-* `wind_v_mean`
-
-## Temporal Data Split
-
-The experiments use a chronological split to prevent future observations from being used to train models for earlier periods.
-
-The main split is:
-
-| Dataset    | Period                  |
-| ---------- | ----------------------- |
-| Train      | 2026-05-08 – 2026-07-31 |
-| Validation | 2026-08-01 – 2026-08-31 |
-| Test       | 2026-09-01 – 2026-09-10 |
-
-An additional temporal split is used during model tuning so that the August validation set remains untouched during hyperparameter selection.
-
-## Evaluation
-
-The primary evaluation metric is:
-
-**PR-AUC (Precision-Recall Area Under the Curve)**
-
-PR-AUC is emphasized because the target distribution is imbalanced and the evaluation needs to consider the trade-off between precision and recall across classification thresholds.
-
-Additional evaluation metrics include:
-
-* Precision
-* Recall
-* F1-score
-* Accuracy
-* Confusion matrix
-
-## Models and Experiments
-
-The research currently includes several model families and feature experiments.
-
-### Benchmark Models
-
-* Logistic Regression
-* Random Forest
-* Gradient Boosting
-* XGBoost
-
-### Advanced Machine Learning
-
-* LightGBM
-* Spatial lag features
-
-### Deep Learning
-
-* LSTM
-* ConvLSTM
-
-### Additional Feature Experiments
-
-* Air-quality features
-* Fire Weather Index (FWI)
-* Spatial neighbor features
-
-The experiments are designed to investigate whether additional nonlinear modeling, temporal sequence modeling, spatial information, or environmental representations provide predictive information beyond the benchmark feature set.
-
-## Current Research Status
-
-The project is currently in the methodological development stage.
-
-The initial benchmark and several additional experiments have been implemented. Further experiments are being conducted to investigate potential improvements over the benchmark approach.
-
-The repository therefore represents an **ongoing research project**, and the current experiments should not be interpreted as the final thesis model.
-
-## Project Structure
+## Struktur repositori
 
 ```text
 skripsi-karhut/
-│
-├── data/
-│   ├── raw/
-│   ├── intermediate/
-│   └── processed/
-│
 ├── notebooks/
-│   ├── 01_dataset_audit.ipynb
-│   ├── 02_fire_poc.ipynb
-│   ├── 03_spatial_binning.ipynb
-│   ├── 04_feature_engineering.ipynb
-│   ├── 05_modeling.ipynb
-│   ├── 06_spatial_lag_modeling.ipynb
-│   ├── 07_advanced_modeling.ipynb
-│   ├── 08_lstm_modeling.ipynb
-│   ├── 09_convlstm_modeling.ipynb
-│   └── 09_fwi_feature_engineering.ipynb
-│
-├── results/
-│   ├── figures/
-│   └── tables/
-│
-├── .gitignore
-├── README.md
-└── requirements.txt
+│   ├── 01_data_dan_fitur/               NB01–04
+│   ├── 02_eksplorasi_model_awal/        NB05–11
+│   ├── 03_koreksi_domain_dan_regional/  NB12–17, NB20
+│   ├── 04_anomali_geomae/               NB23–29D
+│   ├── 05_geomae_nextday/               NB30–35 (metode utama)
+│   └── _arsip/
+│       ├── versi_lama/                  versi notebook yang sudah diganti
+│       └── baseline_lr_nodegru/         NB18, 19, 19B, 21, 22 (di luar alur utama)
+├── config.py              path proyek dan periode data (untuk notebook baru)
+├── requirements.txt       paket inti
+├── requirements-lock.txt  snapshot pip freeze lama (Sep 2026)
+└── README.md
+
+Tidak ada di Git (disimpan lokal):
+├── data/                  raw/, intermediate/, processed/, external/
+├── model_results/         ekspor CSV, gambar, dan model dari tiap notebook
+└── src/karhut/            modul spatial, wind, evaluation
 ```
 
-## Notebook Workflow
+## Daftar notebook
 
-| Notebook                           | Description                                               |
-| ---------------------------------- | --------------------------------------------------------- |
-| `01_dataset_audit.ipynb`           | Initial dataset inspection and quality audit              |
-| `02_fire_poc.ipynb`                | Proof-of-concept processing of fire observations          |
-| `03_spatial_binning.ipynb`         | Conversion of fire detections into spatial grid cells     |
-| `04_feature_engineering.ipynb`     | Creation of fire-history, weather, and modeling features  |
-| `05_modeling.ipynb`                | Baseline modeling, benchmarking, ablation, and evaluation |
-| `06_spatial_lag_modeling.ipynb`    | Spatial neighbor feature construction and modeling        |
-| `07_advanced_modeling.ipynb`       | Advanced machine learning experiments                     |
-| `08_lstm_modeling.ipynb`           | Sequence-based LSTM experiments                           |
-| `09_convlstm_modeling.ipynb`       | Spatial-temporal ConvLSTM experiments                     |
-| `09_fwi_feature_engineering.ipynb` | Fire Weather Index feature calculation and evaluation     |
+Kolom **Status**: ✅ selesai, ⭐ hasil utama, ⚠️ ada catatan.
 
-## Reproducibility
+### 01 — Data dan fitur
 
-The repository provides the analysis and modeling notebooks used throughout the research.
+| NB | Isi | Status |
+| --- | --- | --- |
+| 01 | Audit dataset FIRMS mentah | ⚠️ ada file harian kosong, lihat catatan data |
+| 02 | Proof of concept data hotspot Kalimantan & Sumatera | ✅ |
+| 03 | Spatial binning ke grid, panel sel-hari | ✅ |
+| 04 | Feature engineering (lag, rolling, cuaca) | ✅ |
 
-The datasets themselves are excluded from version control through `.gitignore`.
+### 02 — Eksplorasi model awal (domain Kalimantan sebelum koreksi)
 
-To reproduce the experiments, the required Python packages are listed in:
+| NB | Isi | Status |
+| --- | --- | --- |
+| 05 | RF, Gradient Boosting, XGBoost dan ablasi fitur | ✅ |
+| 06 | Fitur spatial lag (tetangga) | ✅ |
+| 07 | LightGBM dan CatBoost | ✅ |
+| 08 | LSTM | ✅ |
+| 09 | ConvLSTM | ✅ |
+| 10 | Fitur Fire Weather Index (FWI) | ✅ |
+| 11 | Analisis hotspot baru (*emerging*) | ✅ |
 
-```text
-requirements.txt
-```
+### 03 — Koreksi domain dan regional
 
-The raw and processed datasets must be available locally according to the directory structure used by the notebooks.
+| NB | Isi | Status |
+| --- | --- | --- |
+| 12 | Zoom spasial dan analisis darat/air | ✅ |
+| 12b v2 | Koreksi domain spasial Kalimantan | ✅ |
+| 12c | Rebuild baseline setelah koreksi | ✅ |
+| 13 | Arah angin dan keselarasan tetangga | ✅ |
+| 14 | Graph statis dan GAT | ✅ |
+| 15 | Graph temporal: GCN-GRU, GAT-GRU | ✅ |
+| 16 v2 | Pemilihan region zoom dan hidrografi | ✅ |
+| 17 v2 | Kunci region dari data train saja, dataset grid 0,25° | ✅ |
+| 20 | Model graph pembanding di domain T2: NodeMLP, GCN, GAT, GCN-GRU, GAT-GRU | ✅ |
 
-## Data Management
+### 04 — Anomali hotspot GeoMAE-inspired
 
-Large datasets and local Python environments are intentionally excluded from Git version control:
+| NB | Isi | Status |
+| --- | --- | --- |
+| 23 | Formulasi masalah anomali hotspot | ✅ |
+| 23B, 23C | Dekomposisi dan refinement konteks lingkungan | ✅ |
+| 23D, 23D1, 23D2 | Data eksternal dan Dynamic World (tidak lolos gate cakupan) | ✅ |
+| 24 | **GeoMAE-inspired masked pretraining** | ⭐ |
+| 24B, 24C | Validasi dan robustness GeoMAE | ✅ |
+| 25 | Skoring anomali final (kandidat robust) | ⭐ |
+| 26, 27, 28 | Hasil, studi kasus, bootstrap, peta anomali | ✅ |
+| 29, 29B, 29C | Iterasi refinement spasial + angin | ✅ iterasi |
+| 29D | Refinement *distance-first*: sumber persisten ≤ 40 km | ⭐ ⚠️ |
 
-```text
-data/
-.venv/
-```
+### 05 — GeoMAE untuk prediksi next-day (metode utama)
 
-This keeps the repository focused on:
+| NB | Isi | Status |
+| --- | --- | --- |
+| 30 | Linear probe GeoMAE next-day | ⚠️ |
+| 31 | GeoMAE-ST-Wind fine-tuned | ⚠️ |
+| 31B | Ablasi terkontrol GeoMAE-T / ST / ST-Wind / Transformer scratch | ⭐ ⚠️ |
+| 32 | Diagnostik GeoMAE, analisis error spasial/angin | ✅ |
+| 33 | Laporan sintesis untuk pembimbing | ✅ |
+| 34 | Ablasi keluarga GeoMAE dan diagnostik arah angin | ✅ |
+| 35 | **GeoMAE-ST-PGW: fusi angin dengan persistence gate** | ⭐ terbaru |
 
-* Research code
-* Experimental methodology
-* Documentation
-* Reproducible analysis workflow
+⚠️ NB29D, 30, 31, 31B: sel terakhir (ekspor/ringkasan) berhenti karena **kernel VS Code crash**, kemungkinan kehabisan memori, bukan karena bug kode. Hasil di sel sebelumnya tetap valid. Untuk melengkapinya, restart kernel lalu jalankan ulang notebook tersebut.
 
-## Author
+Beberapa notebook GeoMAE (NB30–35) masih memuat skor baseline lama sebagai referensi di tabel outputnya. Isinya tidak diubah agar kode dan output tersimpan tetap konsisten.
 
-**Audy Natalie Cecilia Rumahorbo**
+## Hasil GeoMAE dan pembanding (development Agustus, domain T2)
 
-Computer Engineering
-Universitas Indonesia
+PR-AUC pada baris sel-hari Agustus yang sama (Emerging-3: 1.241 baris, 224 positif). Model ber-seed dilaporkan sebagai rata-rata/ensemble 3 seed.
 
----
+| Model | Sumber | Emerging-3 | Keseluruhan |
+| --- | --- | --- | --- |
+| **GeoMAE-ST-PGW** | NB35 | **0,330** | 0,799 |
+| GeoMAE-ST | NB31B | 0,322 | 0,823 |
+| GAT | NB20 | 0,307 | 0,824 |
+| GeoMAE-T (tanpa spasial) | NB31B | 0,289 | 0,836 |
+| GeoMAE-ST-Wind (angin mentah) | NB31B | 0,286 | 0,767 |
+| NodeMLP | NB20 | 0,281 | 0,879 |
+| GAT-GRU-L7 | NB20 | 0,263 | 0,679 |
+| Transformer-ST-Wind tanpa pretraining | NB31B | 0,253 | 0,823 |
+| GCN-GRU-L7 | NB20 | 0,228 | 0,743 |
+| GCN | NB20 | 0,214 | 0,779 |
+| Persistence (hotspot t → t+1) | NB18 | 0,181 | 0,715 |
 
-*This repository is part of an ongoing undergraduate thesis research project.*
+Ablasi di NB35 (bootstrap date-block 95%):
+- Persistence-gated wind vs angin mentah: Emerging +0,045 (CI 0,014 sampai 0,076), **positif jelas**.
+- Persistence-gated wind vs tanpa angin: Emerging +0,010 (CI −0,006 sampai 0,023), belum signifikan.
+- Pretraining (GeoMAE-ST-Wind vs Transformer scratch, NB31B/NB32): Emerging +0,033.
 
+Catatan: Agustus adalah data development yang dipakai berulang, bukan uji independen. GeoMAE-ST-PGW belum dievaluasi di September.
+
+## Refinement anomali (NB29D, Agustus)
+
+620 kandidat anomali robust → 118 Emerging → 96 dekat sumber persisten (≤ 40 km) dan **22 terisolasi** (prioritas lebih tinggi). Ini prioritas investigasi, bukan pembakaran yang terverifikasi.
+
+## Catatan data
+
+NB01 mencatat beberapa file FIRMS harian kosong (Kalimantan: 1 Jun, 11–16 Jul, 3 Agu 2026; Sumatera di sebagian besar tanggal yang sama). Kemungkinan besar unduhannya gagal, tetapi di panel tanggal tersebut terhitung sebagai tidak ada hotspot. Perlu diunduh ulang dari arsip FIRMS atau ditandai sebagai tanggal tidak valid sebelum hasil difinalkan.
+
+## Cara menjalankan
+
+1. Clone repo dan buat environment:
+   ```bash
+   python -m venv .venv
+   .venv\Scripts\activate        # Windows
+   pip install -r requirements.txt
+   ```
+2. Letakkan folder `data/` dan `src/karhut/` di root proyek (tidak ikut di Git).
+3. Buka notebook di VS Code/Jupyter dan jalankan berurutan per tahap. Setiap notebook mencari root proyek otomatis, jadi bisa dijalankan dari folder tahapnya.
+4. Hasil tersimpan di `model_results/<nama_eksperimen>/`. Notebook tahap berikutnya membaca ekspor dari tahap sebelumnya.
+
+Untuk notebook baru, gunakan `config.py` agar path dan periode data konsisten (contoh pemakaian ada di docstring-nya).
