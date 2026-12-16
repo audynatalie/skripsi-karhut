@@ -21,3 +21,5 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+# Hasil eksperimen (besar, dibuat ulang oleh notebook)
+model_results/
